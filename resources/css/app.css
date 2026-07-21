@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+/*
+ * Receipt Vault — Design Tokens
+ *
+ * Palette: Neutral grays + deep green accent (used sparingly for primary actions only).
+ * Typography: Inter via Google Fonts — clean, professional, no gimmicks.
+ * Spacing: Tailwind's default 4px scale — no arbitrary values.
+ */
+@theme {
+    --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+    /* Deep green accent — primary actions only */
+    --color-accent-50: #f0faf4;
+    --color-accent-100: #d9f2e4;
+    --color-accent-200: #b5e5cb;
+    --color-accent-300: #82d2aa;
+    --color-accent-400: #4db884;
+    --color-accent-500: #2a9d6a;
+    --color-accent-600: #1d7d54;
+    --color-accent-700: #186545;
+    --color-accent-800: #165039;
+    --color-accent-900: #134230;
+    --color-accent-950: #0a2519;
+
+    /* Neutral surface palette */
+    --color-surface-50: #fafafa;
+    --color-surface-100: #f4f4f5;
+    --color-surface-200: #e4e4e7;
+    --color-surface-300: #d4d4d8;
+    --color-surface-400: #a1a1aa;
+    --color-surface-500: #71717a;
+    --color-surface-600: #52525b;
+    --color-surface-700: #3f3f46;
+    --color-surface-800: #27272a;
+    --color-surface-900: #18181b;
+    --color-surface-950: #09090b;
+
+    /* Semantic colors */
+    --color-danger: #dc2626;
+    --color-warning: #d97706;
+    --color-success: #16a34a;
+    --color-info: #2563eb;
+}
