@@ -2,97 +2,92 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\SearchReceiptsRequest;
 use App\Http\Requests\StoreReceiptRequest;
 use App\Http\Requests\UpdateReceiptRequest;
 use App\Models\Receipt;
 use App\Services\ReceiptService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
 class ReceiptController extends Controller
 {
     public function __construct(
-        private readonly ReceiptService $receiptService,
+        private readonly ReceiptService $receipts,
     ) {}
 
-    /**
-     * Display a listing of the user's receipts.
-     */
-    public function index(): View
+    public function index(SearchReceiptsRequest $request): View
     {
-        $receipts = $this->receiptService->listForUser(auth()->user());
+        $filters = array_filter($request->validated());
 
-        return view('receipts.index', compact('receipts'));
+        return view('receipts.index', [
+            'receipts' => $this->receipts->search($request->user(), $filters),
+            'filters' => $filters,
+        ]);
     }
 
-    /**
-     * Show the upload form.
-     */
     public function create(): View
     {
         return view('receipts.create');
     }
 
-    /**
-     * Upload a receipt image.
-     */
     public function store(StoreReceiptRequest $request): RedirectResponse
     {
-        $receipt = $this->receiptService->upload(
-            auth()->user(),
-            $request->validated()['image'],
-        );
+        $receipt = $this->receipts->upload($request->user(), $request->file('file'));
 
-        return redirect()
-            ->route('receipts.edit', $receipt)
-            ->with('status', 'Receipt uploaded. Fill in the details below, or wait for AI parsing.');
+        return redirect()->route('receipts.edit', $receipt)->with('status', 'Receipt uploaded.');
     }
 
-    /**
-     * Display a single receipt.
-     */
     public function show(Receipt $receipt): View
     {
         $this->authorize('view', $receipt);
 
-        return view('receipts.show', compact('receipt'));
+        return view('receipts.show', ['receipt' => $receipt->load('items.warranty')]);
     }
 
-    /**
-     * Show the form for editing/confirming receipt data.
-     */
     public function edit(Receipt $receipt): View
     {
         $this->authorize('update', $receipt);
 
-        return view('receipts.edit', compact('receipt'));
+        return view('receipts.edit', ['receipt' => $receipt->load('items')]);
     }
 
-    /**
-     * Update receipt data (save parsed/manual data).
-     */
     public function update(UpdateReceiptRequest $request, Receipt $receipt): RedirectResponse
     {
         $this->authorize('update', $receipt);
 
-        $this->receiptService->confirm($receipt, $request->validated());
+        $this->receipts->confirm($receipt, $request->validated());
 
-        return redirect()
-            ->route('receipts.show', $receipt)
-            ->with('status', 'Receipt confirmed successfully.');
+        return redirect()->route('receipts.show', $receipt)->with('status', 'Receipt saved.');
     }
 
-    /**
-     * Delete a receipt and its files.
-     */
     public function destroy(Receipt $receipt): RedirectResponse
     {
         $this->authorize('delete', $receipt);
 
-        $this->receiptService->delete($receipt);
+        $this->receipts->delete($receipt);
 
-        return redirect()
-            ->route('receipts.index')
-            ->with('status', 'Receipt deleted.');
+        return redirect()->route('receipts.index')->with('status', 'Receipt deleted.');
+    }
+
+    /**
+     * Polled by the edit page while the AI is reading the receipt.
+     */
+    public function status(Receipt $receipt): JsonResponse
+    {
+        $this->authorize('view', $receipt);
+
+        return response()->json(['processing' => $receipt->isPendingParse()]);
+    }
+
+    public function parse(Receipt $receipt): RedirectResponse
+    {
+        $this->authorize('update', $receipt);
+
+        $started = $this->receipts->startParsing($receipt);
+
+        return redirect()->route('receipts.edit', $receipt)
+            ->with('status', $started ? 'Reading the receipt again.' : 'AI reading is not available for this receipt.');
     }
 }

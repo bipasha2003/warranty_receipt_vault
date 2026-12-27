@@ -1,69 +1,68 @@
-# API Documentation
+# API
 
-All API endpoints follow the [JSON:API specification](https://jsonapi.org/) and return responses with `Content-Type: application/vnd.api+json`.
-
-> **Note:** This document will be updated as each module is built. Endpoints marked with 🔒 require authentication.
-
-## Base URL
-
-```
-http://localhost:8080/api
-```
+Base URL: `http://localhost:8080/api/v1`. Responses follow [JSON:API](https://jsonapi.org/). Limit: 60 requests per minute.
 
 ## Authentication
 
-_To be documented after Auth module is built._
+Create a token under **Settings → API tokens**, or with your password:
 
-## Receipts
+```bash
+curl -X POST http://localhost:8080/api/v1/tokens \
+  -d email=test@example.com -d password=password -d device_name=Phone
+```
 
-_To be documented after Receipt Upload module is built._
+Send it with every request: `Authorization: Bearer <token>`. The email address must be verified. Tokens expire after one year.
 
-## Warranties
+## Endpoints
 
-_To be documented after Warranty Tracking module is built._
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/tokens` | Create a token |
+| DELETE | `/tokens/current` | Revoke the token in use |
+| GET | `/receipts` | List. Filters: `q`, `status`, `category`, `from`, `to`, `sort` (`newest`, `purchased`, `price`), `page` |
+| POST | `/receipts` | Upload a `file` (JPEG, PNG, WebP or PDF, up to 10MB) |
+| GET | `/receipts/{id}` | One receipt |
+| PUT | `/receipts/{id}` | Save the reviewed data |
+| DELETE | `/receipts/{id}` | Delete with its files, warranties and claims |
+| GET | `/warranties`, `/warranties/{id}` | Warranties, soonest expiry first |
+| POST | `/warranties/{id}/claims` | Open a claim: `title`, `description`, `reference_number` |
+| GET | `/claims`, `/claims/{id}` | Claims |
+| PATCH | `/claims/{id}` | Update: `status`, `note`, `reference_number` |
 
-## Dashboard
+Load related data with `include`, for example `/receipts/1?include=items,warranties`.
 
-_To be documented after Dashboard module is built._
+After an upload, repeat `GET /receipts/{id}` until `status` is no longer `pending_parse`.
 
----
-
-## Response Format
-
-All responses follow JSON:API structure:
+## Saving a receipt
 
 ```json
 {
-  "data": {
-    "type": "receipts",
-    "id": "1",
-    "attributes": {
-      "store_name": "Best Buy",
-      "item_name": "Wireless Headphones",
-      "price": "79.99",
-      "purchase_date": "2026-07-15",
-      "status": "confirmed"
-    },
-    "relationships": {
-      "warranty": {
-        "data": { "type": "warranties", "id": "1" }
-      }
-    }
-  },
-  "included": []
+  "store_name": "Best Buy",
+  "price": 1228.99,
+  "purchase_date": "2026-10-31",
+  "items": [
+    { "name": "Laptop", "category": "electronics", "price": 1199, "warranty_months": 24 },
+    { "id": 7, "name": "Sleeve", "category": "other", "price": 29.99, "warranty_months": 0 }
+  ]
 }
 ```
 
-## Error Format
+Items with an `id` are updated, items without one are added, and items you leave out are removed.
+
+- Categories: `electronics`, `appliances`, `furniture`, `clothing`, `tools`, `vehicles`, `other`
+- Receipt statuses: `pending_parse`, `pending_review`, `confirmed`, `failed`
+- Claim statuses: `open`, `submitted`, `in_repair`, `resolved`, `rejected`
+
+## Errors
 
 ```json
 {
   "errors": [
     {
       "status": "422",
-      "title": "Validation Error",
-      "detail": "The image field is required.",
-      "source": { "pointer": "/data/attributes/image" }
+      "title": "Unprocessable Content",
+      "detail": "Please select a receipt to upload.",
+      "source": { "pointer": "/file" }
     }
   ]
 }

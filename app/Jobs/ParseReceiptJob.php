@@ -2,84 +2,76 @@
 
 namespace App\Jobs;
 
+use App\Enums\ReceiptStatus;
 use App\Models\Receipt;
-use App\Services\AiParsingService;
+use App\Services\Ai\AiParsingException;
+use App\Services\Ai\ReceiptDataNormalizer;
+use App\Services\Ai\ReceiptParser;
 use App\Services\ReceiptService;
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\SerializesModels;
+use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class ParseReceiptJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Queueable;
 
-    /**
-     * The number of times the job may be attempted.
-     */
     public int $tries = 3;
 
-    /**
-     * The number of seconds to wait before retrying the job.
-     */
+    /** Longer than the HTTP timeout, shorter than the queue's retry_after. */
+    public int $timeout = 80;
+
     public int $backoff = 30;
 
-    /**
-     * Delete the job if its model no longer exists.
-     */
     public bool $deleteWhenMissingModels = true;
 
     public function __construct(
         public readonly Receipt $receipt,
     ) {}
 
-    /**
-     * Execute the job.
-     */
-    public function handle(AiParsingService $aiService, ReceiptService $receiptService): void
+    public function handle(ReceiptParser $parser, ReceiptDataNormalizer $normalizer, ReceiptService $receiptService): void
     {
-        // Skip if the receipt is no longer pending parse
         if (! $this->receipt->isPendingParse()) {
-            Log::info('ParseReceiptJob skipped — receipt is no longer pending.', [
-                'receipt_id' => $this->receipt->id,
-                'status' => $this->receipt->status,
-            ]);
+            return;
+        }
+
+        $path = $this->receipt->image_path;
+        $contents = Storage::disk()->get($path);
+
+        if ($contents === null) {
+            $this->fail(new AiParsingException("Receipt file is missing: {$path}", retryable: false));
+
             return;
         }
 
         try {
-            $parsedData = $aiService->parseReceipt($this->receipt->image_path);
+            $raw = $parser->parse($contents, Storage::disk()->mimeType($path) ?: 'image/jpeg');
+        } catch (AiParsingException $e) {
+            // A wrong key or rejected file won't fix itself, so don't retry it.
+            $e->retryable ? throw $e : $this->fail($e);
 
-            Log::info('Receipt parsed successfully.', [
-                'receipt_id' => $this->receipt->id,
-                'parsed_data' => $parsedData,
-            ]);
-
-            // Store the raw AI response for auditability
-            $this->receipt->update(['raw_ai_response' => $parsedData]);
-
-            // Update the receipt with parsed data and set to pending_review
-            $receiptService->updateParsedData($this->receipt, $parsedData);
-
-        } catch (\Throwable $e) {
-            Log::error('Receipt parsing failed.', [
-                'receipt_id' => $this->receipt->id,
-                'error' => $e->getMessage(),
-                'attempt' => $this->attempts(),
-            ]);
-
-            // On final attempt, mark the receipt as failed
-            if ($this->attempts() >= $this->tries) {
-                $this->receipt->update([
-                    'status' => 'failed',
-                    'raw_ai_response' => ['error' => $e->getMessage()],
-                ]);
-                return;
-            }
-
-            throw $e; // Rethrow to trigger retry
+            return;
         }
+
+        $parsed = $normalizer->normalize($raw);
+
+        // The AI call takes seconds. If the user confirmed meanwhile, keep their data.
+        if (! $receiptService->applyParsedData($this->receipt, $parsed)) {
+            Log::info('AI result discarded: receipt was already handled.', ['receipt_id' => $this->receipt->id]);
+        }
+    }
+
+    /**
+     * Called once every attempt has failed.
+     */
+    public function failed(?Throwable $e): void
+    {
+        Log::error('Receipt parsing failed.', ['receipt_id' => $this->receipt->id, 'error' => $e?->getMessage()]);
+
+        Receipt::whereKey($this->receipt->id)
+            ->where('status', ReceiptStatus::PendingParse)
+            ->update(['status' => ReceiptStatus::Failed]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Warranty;
+use App\Support\Money;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -12,6 +13,8 @@ class WarrantyExpiringNotification extends Notification implements ShouldQueue
 {
     use Queueable;
 
+    public bool $deleteWhenMissingModels = true;
+
     public function __construct(
         public readonly Warranty $warranty,
         public readonly int $daysRemaining,
@@ -19,34 +22,44 @@ class WarrantyExpiringNotification extends Notification implements ShouldQueue
         $this->onQueue('reminders');
     }
 
+    /** @return list<string> */
     public function via(object $notifiable): array
     {
-        return ['mail'];
+        return ['mail', 'database'];
     }
 
     public function toMail(object $notifiable): MailMessage
     {
-        $receipt = $this->warranty->receipt;
-        $itemName = $receipt->item_name ?? 'an item';
-        $storeName = $receipt->store_name ?? 'a store';
-        $expiresAt = $this->warranty->expires_at->format('F j, Y');
-
-        $subject = match (true) {
-            $this->daysRemaining <= 1 => "⚠️ Warranty expires tomorrow: {$itemName}",
-            $this->daysRemaining <= 7 => "Warranty expiring in {$this->daysRemaining} days: {$itemName}",
-            default => "Warranty reminder: {$itemName} expires in {$this->daysRemaining} days",
-        };
+        $item = $this->warranty->item;
 
         return (new MailMessage)
-            ->subject($subject)
+            ->subject($this->headline())
             ->greeting("Hi {$notifiable->name},")
-            ->line("Your warranty for **{$itemName}** purchased from **{$storeName}** is expiring soon.")
-            ->line("**Expiry date:** {$expiresAt} ({$this->daysRemaining} days remaining)")
-            ->when($receipt->price, function (MailMessage $mail) use ($receipt) {
-                return $mail->line("**Purchase price:** \${$receipt->price}");
-            })
-            ->action('View Receipt', url("/receipts/{$receipt->id}"))
-            ->line('If your product needs warranty service, make sure to act before the expiry date.')
+            ->line("Your warranty for **{$item->name}** from **{$this->warranty->receipt->store_name}** is about to end.")
+            ->line("**Last day:** {$this->warranty->expires_at->format('F j, Y')}")
+            ->when($item->price !== null, fn (MailMessage $mail) => $mail->line('**Purchase price:** '.Money::format($item->price)))
+            ->action('View warranty', route('warranties.show', $this->warranty))
+            ->line('If something is wrong with it, open a claim before the warranty ends.')
             ->salutation('— Receipt Vault');
+    }
+
+    /** @return array<string, mixed> */
+    public function toArray(object $notifiable): array
+    {
+        return [
+            'warranty_id' => $this->warranty->id,
+            'message' => $this->headline(),
+        ];
+    }
+
+    private function headline(): string
+    {
+        $when = match ($this->daysRemaining) {
+            0 => 'today',
+            1 => 'tomorrow',
+            default => "in {$this->daysRemaining} days",
+        };
+
+        return "Warranty for {$this->warranty->item->name} expires {$when}";
     }
 }

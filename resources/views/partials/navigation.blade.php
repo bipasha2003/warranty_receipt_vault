@@ -1,4 +1,8 @@
 {{-- Top navigation bar --}}
+@php
+    $links = ['dashboard' => 'Dashboard', 'receipts.index' => 'Receipts', 'warranties.index' => 'Warranties', 'reports.index' => 'Reports'];
+    $unread = auth()->user()->unreadNotifications()->count();
+@endphp
 <nav class="bg-white border-b border-surface-200" x-data="{ mobileOpen: false }">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex items-center justify-between h-16">
@@ -13,24 +17,24 @@
 
                 {{-- Desktop nav links --}}
                 <div class="hidden md:flex items-center gap-1">
-                    <a href="{{ url('/dashboard') }}"
-                       class="px-3 py-2 rounded-md text-sm font-medium {{ request()->is('dashboard') ? 'text-accent-700 bg-accent-50' : 'text-surface-600 hover:text-surface-900 hover:bg-surface-50' }} transition-colors">
-                        Dashboard
-                    </a>
-                    <a href="{{ url('/receipts') }}"
-                       class="px-3 py-2 rounded-md text-sm font-medium {{ request()->is('receipts*') ? 'text-accent-700 bg-accent-50' : 'text-surface-600 hover:text-surface-900 hover:bg-surface-50' }} transition-colors">
-                        Receipts
-                    </a>
-                    <a href="{{ url('/warranties') }}"
-                       class="px-3 py-2 rounded-md text-sm font-medium {{ request()->is('warranties*') ? 'text-accent-700 bg-accent-50' : 'text-surface-600 hover:text-surface-900 hover:bg-surface-50' }} transition-colors">
-                        Warranties
-                    </a>
+                    @foreach ($links as $route => $label)
+                        <a href="{{ route($route) }}"
+                           @class(['px-3 py-2 rounded-md text-sm font-medium transition-colors', 'text-accent-700 bg-accent-50' => request()->routeIs(Str::before($route, '.').'*'), 'text-surface-600 hover:text-surface-900 hover:bg-surface-50' => ! request()->routeIs(Str::before($route, '.').'*')])>
+                            {{ $label }}
+                        </a>
+                    @endforeach
                 </div>
             </div>
 
             {{-- Right side --}}
             <div class="hidden md:flex items-center gap-4">
-                <span class="text-sm text-surface-500">{{ auth()->user()->name }}</span>
+                <a href="{{ route('notifications.index') }}" class="text-sm text-surface-500 hover:text-surface-700">
+                    Notifications
+                    @if ($unread)
+                        <span class="ml-1 rounded-full bg-accent-600 px-1.5 py-0.5 text-xs font-medium text-white">{{ $unread }}</span>
+                    @endif
+                </a>
+                <a href="{{ route('settings') }}" class="text-sm text-surface-500 hover:text-surface-700">{{ auth()->user()->name }}</a>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
                     <button type="submit" class="text-sm text-surface-500 hover:text-surface-700 transition-colors">
@@ -57,9 +61,9 @@
     {{-- Mobile menu --}}
     <div x-show="mobileOpen" x-cloak class="md:hidden border-t border-surface-200">
         <div class="px-4 py-3 space-y-1">
-            <a href="{{ url('/dashboard') }}" class="block px-3 py-2 rounded-md text-sm font-medium {{ request()->is('dashboard') ? 'text-accent-700 bg-accent-50' : 'text-surface-600' }}">Dashboard</a>
-            <a href="{{ url('/receipts') }}" class="block px-3 py-2 rounded-md text-sm font-medium {{ request()->is('receipts*') ? 'text-accent-700 bg-accent-50' : 'text-surface-600' }}">Receipts</a>
-            <a href="{{ url('/warranties') }}" class="block px-3 py-2 rounded-md text-sm font-medium {{ request()->is('warranties*') ? 'text-accent-700 bg-accent-50' : 'text-surface-600' }}">Warranties</a>
+            @foreach ([...$links, 'notifications.index' => 'Notifications', 'settings' => 'Settings'] as $route => $label)
+                <a href="{{ route($route) }}" @class(['block px-3 py-2 rounded-md text-sm font-medium', 'text-accent-700 bg-accent-50' => request()->routeIs(Str::before($route, '.').'*'), 'text-surface-600' => ! request()->routeIs(Str::before($route, '.').'*')])>{{ $label }}</a>
+            @endforeach
         </div>
         <div class="border-t border-surface-200 px-4 py-3 flex items-center justify-between">
             <span class="text-sm text-surface-500">{{ auth()->user()->name }}</span>

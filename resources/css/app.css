@@ -45,3 +45,17 @@
     --color-success: #16a34a;
     --color-info: #2563eb;
 }
+
+[x-cloak] {
+    display: none !important;
+}
+
+@layer components {
+    .form-control {
+        @apply block w-full rounded-md border border-surface-300 bg-white px-3 py-2 text-sm text-surface-900 placeholder-surface-400 focus:border-accent-500 focus:outline-none focus:ring-1 focus:ring-accent-500;
+    }
+
+    .form-control-warn {
+        @apply border-yellow-500 bg-yellow-50;
+    }
+}

@@ -6,34 +6,21 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class StoreReceiptRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
-    public function authorize(): bool
-    {
-        return true; // Auth middleware handles this at the route level
-    }
-
-    /**
-     * Get the validation rules that apply to the request.
-     */
+    /** @return array<string, mixed> */
     public function rules(): array
     {
         return [
-            'image' => ['required', 'image', 'mimes:jpeg,jpg,png,webp,heic', 'max:10240'], // 10MB max
+            'file' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
         ];
     }
 
-    /**
-     * Get custom messages for validator errors.
-     */
+    /** @return array<string, string> */
     public function messages(): array
     {
         return [
-            'image.required' => 'Please select a receipt image to upload.',
-            'image.image' => 'The file must be an image.',
-            'image.mimes' => 'The image must be a JPEG, PNG, WebP, or HEIC file.',
-            'image.max' => 'The image must not be larger than 10MB.',
+            'file.required' => 'Please select a receipt to upload.',
+            'file.mimes' => 'The receipt must be a JPEG, PNG, WebP or PDF file.',
+            'file.max' => 'The receipt must not be larger than 10MB.',
         ];
     }
 }

@@ -2,88 +2,102 @@
 
 namespace App\Models;
 
+use App\Enums\ReceiptStatus;
 use Database\Factories\ReceiptFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property ReceiptStatus $status
+ * @property Carbon|null $purchase_date
+ * @property array<string, float|null>|null $confidence
+ * @property-read string $title
+ */
 #[Fillable([
-    'user_id',
-    'image_path',
-    'thumbnail_path',
-    'store_name',
-    'item_name',
-    'price',
-    'purchase_date',
-    'warranty_months',
-    'raw_ai_response',
-    'status',
+    'user_id', 'image_path', 'thumbnail_path', 'store_name', 'price',
+    'purchase_date', 'raw_ai_response', 'confidence', 'status',
 ])]
 class Receipt extends Model
 {
     /** @use HasFactory<ReceiptFactory> */
     use HasFactory;
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
+    /** @return array<string, string> */
     protected function casts(): array
     {
         return [
             'price' => 'decimal:2',
             'purchase_date' => 'date',
-            'warranty_months' => 'integer',
             'raw_ai_response' => 'array',
+            'confidence' => 'array',
+            'status' => ReceiptStatus::class,
         ];
     }
 
-    // ── Relationships ─────────────────────────────────────────
-
+    /** @return BelongsTo<User, $this> */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    public function warranty(): HasOne
+    /** @return HasMany<ReceiptItem, $this> */
+    public function items(): HasMany
     {
-        return $this->hasOne(\App\Models\Warranty::class);
+        return $this->hasMany(ReceiptItem::class)->orderBy('id');
     }
 
-    // ── Scopes ────────────────────────────────────────────────
-
-    public function scopeForUser($query, int $userId)
+    /** @return HasMany<Warranty, $this> */
+    public function warranties(): HasMany
     {
-        return $query->where('user_id', $userId);
+        return $this->hasMany(Warranty::class);
     }
 
-    public function scopeConfirmed($query)
+    /** @param Builder<$this> $query */
+    public function scopeConfirmed(Builder $query): void
     {
-        return $query->where('status', 'confirmed');
+        $query->where('status', ReceiptStatus::Confirmed);
     }
 
-    public function scopePendingReview($query)
+    /** @return Attribute<string, never> */
+    protected function title(): Attribute
     {
-        return $query->where('status', 'pending_review');
-    }
+        return Attribute::get(function (): string {
+            $extra = $this->items->count() - 1;
 
-    // ── Helpers ───────────────────────────────────────────────
+            return match (true) {
+                $extra > 0 => "{$this->items->first()->name} + {$extra} more",
+                $extra === 0 => $this->items->first()->name,
+                default => $this->store_name ?? 'Untitled receipt',
+            };
+        });
+    }
 
     public function isPendingParse(): bool
     {
-        return $this->status === 'pending_parse';
-    }
-
-    public function isPendingReview(): bool
-    {
-        return $this->status === 'pending_review';
+        return $this->status === ReceiptStatus::PendingParse;
     }
 
     public function isConfirmed(): bool
     {
-        return $this->status === 'confirmed';
+        return $this->status === ReceiptStatus::Confirmed;
+    }
+
+    public function isPdf(): bool
+    {
+        return str_ends_with($this->image_path, '.pdf');
+    }
+
+    /** Did the AI flag this field as uncertain? */
+    public function isUncertain(string $field): bool
+    {
+        $confidence = $this->confidence[$field] ?? null;
+
+        return ! $this->isConfirmed() && $confidence !== null && $confidence < config('ai.confidence_threshold');
     }
 }
