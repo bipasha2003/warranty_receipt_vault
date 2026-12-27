@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use Illuminate\Http\Client\PendingRequest;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -13,6 +13,7 @@ class AiParsingService
      * Parse a receipt image and return structured data.
      *
      * @return array{store_name: ?string, item_name: ?string, price: ?float, purchase_date: ?string, warranty_months: ?int}
+     *
      * @throws \RuntimeException
      */
     public function parseReceipt(string $imagePath): array
@@ -25,7 +26,7 @@ class AiParsingService
         }
 
         // Read image from storage and encode as base64
-        $imageData = Storage::disk('local')->get($imagePath);
+        $imageData = Storage::disk()->get($imagePath);
         if (! $imageData) {
             throw new \RuntimeException("Receipt image not found at path: {$imagePath}");
         }
@@ -80,7 +81,7 @@ class AiParsingService
                 'status' => $response->status(),
                 'body' => $response->body(),
             ]);
-            throw new \RuntimeException('OpenAI API request failed: ' . $response->body());
+            throw new \RuntimeException('OpenAI API request failed: '.$response->body());
         }
 
         $content = $response->json('choices.0.message.content');
@@ -123,7 +124,7 @@ class AiParsingService
                 'status' => $response->status(),
                 'body' => $response->body(),
             ]);
-            throw new \RuntimeException('Gemini API request failed: ' . $response->body());
+            throw new \RuntimeException('Gemini API request failed: '.$response->body());
         }
 
         $content = $response->json('candidates.0.content.parts.0.text');
@@ -150,7 +151,7 @@ class AiParsingService
 
         if (json_last_error() !== JSON_ERROR_NONE) {
             Log::warning('AI returned invalid JSON', ['content' => $content]);
-            throw new \RuntimeException('AI response was not valid JSON: ' . json_last_error_msg());
+            throw new \RuntimeException('AI response was not valid JSON: '.json_last_error_msg());
         }
 
         // Normalize and validate the parsed data
@@ -203,7 +204,8 @@ class AiParsingService
         }
 
         try {
-            $date = \Carbon\Carbon::parse($value);
+            $date = Carbon::parse($value);
+
             return $date->format('Y-m-d');
         } catch (\Exception) {
             return null;

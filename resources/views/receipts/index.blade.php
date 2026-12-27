@@ -54,12 +54,12 @@
                     {{-- Thumbnail --}}
                     <div class="aspect-[4/3] bg-surface-100 relative overflow-hidden">
                         @if ($receipt->thumbnail_path)
-                            <img src="{{ route('storage.local', $receipt->thumbnail_path) }}"
+                            <img src="{{ route('receipts.thumbnail', $receipt) }}"
                                  alt="Receipt image"
                                  class="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                                  loading="lazy">
                         @elseif ($receipt->image_path)
-                            <img src="{{ route('storage.local', $receipt->image_path) }}"
+                            <img src="{{ route('receipts.file', $receipt) }}"
                                  alt="Receipt image"
                                  class="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                                  loading="lazy">

@@ -50,7 +50,7 @@ class Receipt extends Model
 
     public function warranty(): HasOne
     {
-        return $this->hasOne(\App\Models\Warranty::class);
+        return $this->hasOne(Warranty::class);
     }
 
     // ── Scopes ────────────────────────────────────────────────

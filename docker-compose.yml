@@ -81,7 +81,26 @@ services:
     container_name: receipt_vault_queue
     restart: unless-stopped
     working_dir: /var/www
-    command: php artisan queue:work redis --queue=reminders,default --sleep=3 --tries=3 --max-time=3600
+    command: php artisan queue:work redis --queue=reminders,default --sleep=3 --tries=3 --timeout=80 --max-time=3600
+    volumes:
+      - .:/var/www
+    networks:
+      - receipt_vault
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── Scheduler (daily warranty check) ─────────────────────────
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: receipt_vault_scheduler
+    restart: unless-stopped
+    working_dir: /var/www
+    command: php artisan schedule:work
     volumes:
       - .:/var/www
     networks:

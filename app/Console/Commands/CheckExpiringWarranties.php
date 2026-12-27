@@ -9,78 +9,58 @@ use Illuminate\Support\Facades\Log;
 
 class CheckExpiringWarranties extends Command
 {
+    /**
+     * Days before expiry => column recording that the reminder went out.
+     * Ordered from the most to the least urgent.
+     */
+    private const array REMINDERS = [
+        1 => 'reminder_sent_1d',
+        7 => 'reminder_sent_7d',
+        30 => 'reminder_sent_30d',
+    ];
+
     protected $signature = 'warranties:check-expiring';
 
-    protected $description = 'Check for expiring warranties and send reminder notifications';
+    protected $description = 'Update warranty statuses and send expiry reminders';
 
     public function handle(): int
     {
-        $this->info('Checking for expiring warranties...');
+        $expired = Warranty::expired()->where('status', '!=', 'expired')->update(['status' => 'expired']);
+        Warranty::expiringSoon()->where('status', 'active')->update(['status' => 'expiring_soon']);
+
         $sent = 0;
 
-        // Update status for warranties that have expired since last check
-        $expired = Warranty::where('expires_at', '<', now())
-            ->where('status', '!=', 'expired')
-            ->update(['status' => 'expired']);
+        Warranty::expiringSoon()
+            ->with(['receipt', 'user'])
+            ->chunkById(200, function ($warranties) use (&$sent): void {
+                foreach ($warranties as $warranty) {
+                    $sent += (int) $this->remind($warranty);
+                }
+            });
 
-        if ($expired > 0) {
-            $this->info("Marked {$expired} warranties as expired.");
-        }
-
-        // Update status for warranties entering the 30-day window
-        Warranty::where('expires_at', '>=', now())
-            ->where('expires_at', '<=', now()->addDays(30))
-            ->where('status', 'active')
-            ->update(['status' => 'expiring_soon']);
-
-        // Send 30-day reminders
-        $sent += $this->sendReminders(
-            days: 30,
-            flag: 'reminder_sent_30d',
-        );
-
-        // Send 7-day reminders
-        $sent += $this->sendReminders(
-            days: 7,
-            flag: 'reminder_sent_7d',
-        );
-
-        // Send 1-day reminders
-        $sent += $this->sendReminders(
-            days: 1,
-            flag: 'reminder_sent_1d',
-        );
-
-        $this->info("Sent {$sent} reminder notifications.");
-        Log::info("Warranty check complete: {$sent} reminders sent, {$expired} expired.");
+        $this->info("Sent {$sent} reminders, marked {$expired} warranties as expired.");
+        Log::info('Warranty check complete.', ['sent' => $sent, 'expired' => $expired]);
 
         return self::SUCCESS;
     }
 
     /**
-     * Send reminder notifications for warranties expiring within the given days.
+     * Send at most one reminder: the most urgent one that is due. Wider windows
+     * are marked as sent too, so a warranty added late doesn't get three emails.
      */
-    private function sendReminders(int $days, string $flag): int
+    private function remind(Warranty $warranty): bool
     {
-        $sent = 0;
+        $daysRemaining = $warranty->daysRemaining();
+        $due = array_filter(self::REMINDERS, fn (int $days) => $daysRemaining <= $days, ARRAY_FILTER_USE_KEY);
+        $mostUrgent = reset($due);
 
-        $warranties = Warranty::with(['receipt', 'user'])
-            ->where('expires_at', '>=', now())
-            ->where('expires_at', '<=', now()->addDays($days))
-            ->where($flag, false)
-            ->get();
-
-        foreach ($warranties as $warranty) {
-            $daysRemaining = max(0, (int) now()->diffInDays($warranty->expires_at, false));
-
-            $warranty->user->notify(
-                new WarrantyExpiringNotification($warranty, $daysRemaining)
-            );
-
-            $warranty->update([$flag => true]);
-            $sent++;
+        if ($mostUrgent === false || $warranty->{$mostUrgent}) {
+            return false;
         }
 
-        return $sent;
+        $warranty->update(array_fill_keys($due, true));
+        $warranty->user->notify(new WarrantyExpiringNotification($warranty, $daysRemaining));
+
+        return true;
     }
 }

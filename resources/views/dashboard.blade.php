@@ -15,12 +15,12 @@
             $confirmedReceipts = \App\Models\Receipt::forUser($user->id)->confirmed()->get();
             $totalValue = $confirmedReceipts->sum('price');
             $activeWarranties = $confirmedReceipts->filter(fn ($r) =>
-                $r->warranty_months && $r->purchase_date && $r->purchase_date->addMonths($r->warranty_months)->isFuture()
+                $r->warranty_months && $r->purchase_date && $r->purchase_date->addMonthsNoOverflow($r->warranty_months)->gte(today())
             )->count();
             $expiringSoon = $confirmedReceipts->filter(fn ($r) =>
                 $r->warranty_months && $r->purchase_date &&
-                $r->purchase_date->addMonths($r->warranty_months)->isFuture() &&
-                $r->purchase_date->addMonths($r->warranty_months)->diffInDays(now()) <= 30
+                $r->purchase_date->addMonthsNoOverflow($r->warranty_months)->gte(today()) &&
+                today()->diffInDays($r->purchase_date->addMonthsNoOverflow($r->warranty_months)) <= 30
             )->count();
             $recentReceipts = \App\Models\Receipt::forUser($user->id)->latest()->take(5)->get();
         @endphp

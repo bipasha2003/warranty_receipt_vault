@@ -63,7 +63,7 @@
                             </label>
                             <span class="text-sm text-surface-500"> or drag and drop</span>
                         </div>
-                        <p class="mt-1 text-xs text-surface-400">JPEG, PNG, WebP, or HEIC up to 10MB</p>
+                        <p class="mt-1 text-xs text-surface-400">JPEG, PNG or WebP up to 10MB</p>
                     </div>
                 </template>
 
@@ -71,7 +71,7 @@
                     type="file"
                     id="image"
                     name="image"
-                    accept="image/jpeg,image/jpg,image/png,image/webp,image/heic"
+                    accept="image/jpeg,image/jpg,image/png,image/webp"
                     class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     x-on:change="handleSelect($event)"
                     x-ref="fileInput"
@@ -89,6 +89,7 @@
         </div>
     </form>
 </div>
+@endsection
 
 @push('scripts')
 <script>

@@ -32,7 +32,8 @@ class WarrantyExpiringNotification extends Notification implements ShouldQueue
         $expiresAt = $this->warranty->expires_at->format('F j, Y');
 
         $subject = match (true) {
-            $this->daysRemaining <= 1 => "⚠️ Warranty expires tomorrow: {$itemName}",
+            $this->daysRemaining === 0 => "Warranty expires today: {$itemName}",
+            $this->daysRemaining === 1 => "Warranty expires tomorrow: {$itemName}",
             $this->daysRemaining <= 7 => "Warranty expiring in {$this->daysRemaining} days: {$itemName}",
             default => "Warranty reminder: {$itemName} expires in {$this->daysRemaining} days",
         };

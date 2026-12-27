@@ -20,7 +20,7 @@ class StoreReceiptRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'image' => ['required', 'image', 'mimes:jpeg,jpg,png,webp,heic', 'max:10240'], // 10MB max
+            'image' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:10240'], // 10MB max
         ];
     }
 
@@ -32,7 +32,7 @@ class StoreReceiptRequest extends FormRequest
         return [
             'image.required' => 'Please select a receipt image to upload.',
             'image.image' => 'The file must be an image.',
-            'image.mimes' => 'The image must be a JPEG, PNG, WebP, or HEIC file.',
+            'image.mimes' => 'The image must be a JPEG, PNG or WebP file.',
             'image.max' => 'The image must not be larger than 10MB.',
         ];
     }

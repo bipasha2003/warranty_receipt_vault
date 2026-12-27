@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -45,18 +46,18 @@ class Warranty extends Model
 
     public function scopeActive($query)
     {
-        return $query->where('expires_at', '>=', now());
+        return $query->where('expires_at', '>=', today());
     }
 
     public function scopeExpired($query)
     {
-        return $query->where('expires_at', '<', now());
+        return $query->where('expires_at', '<', today());
     }
 
     public function scopeExpiringSoon($query, int $days = 30)
     {
-        return $query->where('expires_at', '>=', now())
-            ->where('expires_at', '<=', now()->addDays($days));
+        return $query->where('expires_at', '>=', today())
+            ->where('expires_at', '<', today()->addDays($days + 1));
     }
 
     public function scopeForUser($query, int $userId)
@@ -68,16 +69,37 @@ class Warranty extends Model
 
     public function isActive(): bool
     {
-        return $this->expires_at->isFuture();
+        return ! $this->isExpired();
     }
 
     public function isExpired(): bool
     {
-        return $this->expires_at->isPast();
+        return $this->expires_at->isBefore(today());
     }
 
     public function daysRemaining(): int
     {
-        return max(0, (int) now()->diffInDays($this->expires_at, false));
+        return max(0, (int) today()->diffInDays($this->expires_at));
+    }
+
+    /**
+     * The warranty is still valid on its expiry date and expires the day after.
+     */
+    public static function statusFor(CarbonInterface $expiresAt): string
+    {
+        return match (true) {
+            $expiresAt->isBefore(today()) => 'expired',
+            today()->diffInDays($expiresAt) <= 30 => 'expiring_soon',
+            default => 'active',
+        };
+    }
+
+    public function resetReminders(): void
+    {
+        $this->fill([
+            'reminder_sent_30d' => false,
+            'reminder_sent_7d' => false,
+            'reminder_sent_1d' => false,
+        ]);
     }
 }

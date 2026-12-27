@@ -36,7 +36,7 @@
             <h2 class="text-sm font-medium text-surface-700 mb-3">Receipt Image</h2>
             <div class="rounded-md overflow-hidden bg-surface-50">
                 @if ($receipt->image_path)
-                    <img src="{{ route('storage.local', $receipt->image_path) }}" alt="Receipt" class="w-full object-contain max-h-[600px]">
+                    <img src="{{ route('receipts.file', $receipt) }}" alt="Receipt" class="w-full object-contain max-h-[600px]">
                 @else
                     <div class="flex items-center justify-center h-64 text-surface-400 text-sm">No image available</div>
                 @endif

@@ -24,7 +24,7 @@
         <div class="bg-white rounded-lg border border-surface-200 p-4">
             <div class="rounded-md overflow-hidden bg-surface-50">
                 @if ($receipt->image_path)
-                    <img src="{{ route('storage.local', $receipt->image_path) }}" alt="Receipt" class="w-full object-contain max-h-[600px]">
+                    <img src="{{ route('receipts.file', $receipt) }}" alt="Receipt" class="w-full object-contain max-h-[600px]">
                 @else
                     <div class="flex items-center justify-center h-64 text-surface-400 text-sm">No image</div>
                 @endif
@@ -77,12 +77,12 @@
                     @if ($receipt->warranty_months && $receipt->purchase_date)
                         <div class="py-3 flex justify-between text-sm">
                             <dt class="text-surface-500">Warranty expires</dt>
-                            @php $expiresAt = $receipt->purchase_date->addMonths($receipt->warranty_months); @endphp
-                            <dd class="font-medium {{ $expiresAt->isPast() ? 'text-red-600' : ($expiresAt->diffInDays(now()) <= 30 ? 'text-yellow-600' : 'text-surface-900') }}">
+                            @php $expiresAt = $receipt->purchase_date->addMonthsNoOverflow($receipt->warranty_months); @endphp
+                            <dd class="font-medium {{ $expiresAt->isBefore(today()) ? 'text-red-600' : (today()->diffInDays($expiresAt) <= 30 ? 'text-yellow-600' : 'text-surface-900') }}">
                                 {{ $expiresAt->format('M j, Y') }}
-                                @if ($expiresAt->isPast())
+                                @if ($expiresAt->isBefore(today()))
                                     <span class="text-xs">(expired)</span>
-                                @elseif ($expiresAt->diffInDays(now()) <= 30)
+                                @elseif (today()->diffInDays($expiresAt) <= 30)
                                     <span class="text-xs">({{ $expiresAt->diffForHumans() }})</span>
                                 @endif
                             </dd>

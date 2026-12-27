@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\ReceiptFileController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -17,4 +18,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Receipts
     Route::resource('receipts', ReceiptController::class);
+    Route::get('receipts/{receipt}/file', [ReceiptFileController::class, 'original'])->name('receipts.file');
+    Route::get('receipts/{receipt}/thumbnail', [ReceiptFileController::class, 'thumbnail'])->name('receipts.thumbnail');
 });
