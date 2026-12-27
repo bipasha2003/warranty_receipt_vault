@@ -37,4 +37,24 @@ This log tracks the build process of Receipt Vault — what was built in each se
 
 ---
 
-_Next session: Auth module (passkey + email/password fallback)_
+## Session 2 — Bug fixes and professional upgrade
+
+**Date:** 2026-12-27
+
+### Fixed
+
+- Receipt pages crashed, private images returned 403, and the upload form rendered outside the layout.
+- Reminders were never scheduled, could arrive three at a time, and warranties ended a day early.
+- Every active warranty counted as "expiring soon". Zero values were not saved. Late AI results overwrote confirmed data.
+- Both default AI models were retired or about to be, so they were replaced.
+
+### Added
+
+- Several items per receipt, PDF receipts, AI confidence, claims, search, reports, notifications, settings, API.
+- Test suite on SQLite and MySQL, Larastan, Pint and GitHub Actions.
+
+### Key decisions
+
+1. **Warranties belong to items, not receipts.** The migration converts existing receipts to one item each.
+2. **Warranty state is calculated, not stored**, so it can't go stale.
+3. **AI providers sit behind an interface** and must answer in a fixed JSON schema.
