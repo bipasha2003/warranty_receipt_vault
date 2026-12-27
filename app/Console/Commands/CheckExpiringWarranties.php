@@ -21,25 +21,22 @@ class CheckExpiringWarranties extends Command
 
     protected $signature = 'warranties:check-expiring';
 
-    protected $description = 'Update warranty statuses and send expiry reminders';
+    protected $description = 'Send reminders for warranties that expire soon';
 
     public function handle(): int
     {
-        $expired = Warranty::expired()->where('status', '!=', 'expired')->update(['status' => 'expired']);
-        Warranty::expiringSoon()->where('status', 'active')->update(['status' => 'expiring_soon']);
-
         $sent = 0;
 
         Warranty::expiringSoon()
-            ->with(['receipt', 'user'])
+            ->with(['receipt', 'item', 'user'])
             ->chunkById(200, function ($warranties) use (&$sent): void {
                 foreach ($warranties as $warranty) {
                     $sent += (int) $this->remind($warranty);
                 }
             });
 
-        $this->info("Sent {$sent} reminders, marked {$expired} warranties as expired.");
-        Log::info('Warranty check complete.', ['sent' => $sent, 'expired' => $expired]);
+        $this->info("Sent {$sent} reminders.");
+        Log::info('Warranty check complete.', ['sent' => $sent]);
 
         return self::SUCCESS;
     }

@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Enums\ReceiptStatus;
 use App\Jobs\ParseReceiptJob;
+use App\Models\ClaimDocument;
 use App\Models\Receipt;
+use App\Models\ReceiptItem;
 use App\Models\User;
 use App\Models\Warranty;
-use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
@@ -14,44 +16,74 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Image;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class ReceiptService
 {
+    private const array SORTS = [
+        'newest' => ['created_at', 'desc'],
+        'purchased' => ['purchase_date', 'desc'],
+        'price' => ['price', 'desc'],
+    ];
+
     /**
-     * Upload a receipt image, generate a thumbnail, and create the Receipt record.
+     * @param  array<string, mixed>  $filters  q, status, category, from, to, sort
+     * @return LengthAwarePaginator<int, Receipt>
      */
-    public function upload(User $user, UploadedFile $image): Receipt
+    public function search(User $user, array $filters = [], int $perPage = 12): LengthAwarePaginator
     {
-        $filename = $this->generateFilename($image);
+        [$column, $direction] = self::SORTS[$filters['sort'] ?? 'newest'];
 
-        // Store original image
-        $imagePath = $image->storeAs(
-            "receipts/{$user->id}",
-            $filename,
-        );
+        return $user->receipts()
+            ->with('items')
+            ->when($filters['q'] ?? null, fn ($query, string $term) => $query->where(fn ($query) => $query
+                ->whereLike('store_name', "%{$term}%")
+                ->orWhereHas('items', fn ($items) => $items->whereLike('name', "%{$term}%"))))
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['category'] ?? null, fn ($query, string $category) => $query->whereRelation('items', 'category', $category))
+            ->when($filters['from'] ?? null, fn ($query, string $from) => $query->whereDate('purchase_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($query, string $to) => $query->whereDate('purchase_date', '<=', $to))
+            ->orderBy($column, $direction)
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
 
-        // Generate compressed thumbnail
-        $thumbnailPath = $this->generateThumbnail($user, $image, $filename);
+    public function upload(User $user, UploadedFile $file): Receipt
+    {
+        $name = (string) Str::ulid();
 
-        $receipt = Receipt::create([
-            'user_id' => $user->id,
-            'image_path' => $imagePath,
-            'thumbnail_path' => $thumbnailPath,
-            'status' => 'pending_parse',
+        $receipt = $user->receipts()->create([
+            'image_path' => $file->storeAs("receipts/{$user->id}", "{$name}.{$file->extension()}"),
+            'thumbnail_path' => $this->createThumbnail($file, "receipts/{$user->id}/thumbs/{$name}.jpg"),
+            'status' => ReceiptStatus::PendingReview,
         ]);
 
-        // Dispatch AI parsing job if an API key is configured
-        if (config('ai.api_key')) {
-            ParseReceiptJob::dispatch($receipt);
-        }
+        $this->startParsing($receipt);
 
         return $receipt;
     }
 
     /**
+     * Queue AI parsing. Without an API key the user fills in the form by hand.
+     */
+    public function startParsing(Receipt $receipt): bool
+    {
+        if (blank(config('ai.api_key')) || $receipt->isConfirmed()) {
+            return false;
+        }
+
+        $receipt->update(['status' => ReceiptStatus::PendingParse]);
+        ParseReceiptJob::dispatch($receipt);
+
+        return true;
+    }
+
+    /**
      * Store the AI result, unless the user already handled the receipt.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $data  Output of ReceiptDataNormalizer
      */
     public function applyParsedData(Receipt $receipt, array $data): bool
     {
@@ -62,123 +94,91 @@ class ReceiptService
                 return false;
             }
 
-            return $current->update([
-                ...Arr::whereNotNull($data),
+            $current->update([
+                ...Arr::only($data, ['store_name', 'price', 'purchase_date', 'confidence']),
                 'raw_ai_response' => $data,
-                'status' => 'pending_review',
+                'status' => ReceiptStatus::PendingReview,
             ]);
+            $current->items()->delete();
+            $current->items()->createMany($data['items']);
+
+            return true;
         });
     }
 
     /**
-     * Confirm a receipt's parsed data, mark as final, and create/update the warranty.
+     * Save the reviewed data and keep each item's warranty in step with it.
+     *
+     * @param  array{store_name: string, price: float|string, purchase_date: string, items: list<array<string, mixed>>}  $data
      */
-    public function confirm(Receipt $receipt, array $data = []): Receipt
+    public function confirm(Receipt $receipt, array $data): Receipt
     {
-        return DB::transaction(function () use ($receipt, $data) {
-            $receipt->update(array_merge(
-                Arr::whereNotNull(Arr::only($data, [
-                    'store_name', 'item_name', 'price', 'purchase_date', 'warranty_months',
-                ])),
-                ['status' => 'confirmed']
-            ));
+        return DB::transaction(function () use ($receipt, $data): Receipt {
+            $receipt = Receipt::whereKey($receipt->id)->lockForUpdate()->firstOrFail();
 
-            $receipt->refresh();
+            $receipt->update([
+                ...Arr::only($data, ['store_name', 'price', 'purchase_date']),
+                'status' => ReceiptStatus::Confirmed,
+            ]);
 
-            // Auto-create or update warranty if the receipt has warranty data
-            $this->syncWarranty($receipt);
+            $items = $data['items'];
 
-            return $receipt;
+            if (count($items) === 1) {
+                $items[0]['price'] ??= $data['price'];
+            }
+
+            $this->removeItemsExcept($receipt, array_filter(array_column($items, 'id')));
+
+            foreach ($items as $attributes) {
+                $item = $receipt->items()->findOrNew($attributes['id'] ?? null);
+                $item->fill(Arr::only($attributes, ['name', 'category', 'price', 'warranty_months']))->save();
+                $this->syncWarranty($receipt, $item);
+            }
+
+            return $receipt->load('items.warranty');
         });
     }
 
-    /**
-     * Delete a receipt and its associated files.
-     */
     public function delete(Receipt $receipt): void
     {
-        // Remove files from storage
-        if ($receipt->image_path) {
-            Storage::disk()->delete($receipt->image_path);
-        }
-        if ($receipt->thumbnail_path) {
-            Storage::disk()->delete($receipt->thumbnail_path);
-        }
+        $files = ClaimDocument::whereHas('claim.warranty', fn ($query) => $query->where('receipt_id', $receipt->id))
+            ->pluck('path')
+            ->push($receipt->image_path, $receipt->thumbnail_path)
+            ->filter()
+            ->all();
 
         $receipt->delete();
+        Storage::disk()->delete($files);
     }
 
     /**
-     * Get paginated receipts for a user.
+     * @param  array<int, int|string>  $keep
      */
-    public function listForUser(User $user, int $perPage = 12): LengthAwarePaginator
+    private function removeItemsExcept(Receipt $receipt, array $keep): void
     {
-        return Receipt::forUser($user->id)
-            ->latest()
-            ->paginate($perPage);
-    }
+        $removed = $receipt->items()->whereNotIn('id', $keep)->with('warranty.claims')->get();
 
-    // ── Private helpers ───────────────────────────────────────
-
-    /**
-     * Generate a unique, URL-safe filename preserving the extension.
-     */
-    private function generateFilename(UploadedFile $file): string
-    {
-        $extension = $file->extension() ?: 'jpg';
-
-        return Str::ulid().'.'.$extension;
-    }
-
-    /**
-     * Generate a compressed thumbnail of the receipt image.
-     *
-     * Returns null when the image can't be processed; the original is still shown.
-     */
-    private function generateThumbnail(User $user, UploadedFile $image, string $filename): ?string
-    {
-        $thumbnailPath = "receipts/{$user->id}/thumbs/".pathinfo($filename, PATHINFO_FILENAME).'.jpg';
-
-        try {
-            $thumbnail = Image::fromUpload($image)
-                ->orient()
-                ->scale(width: 400)
-                ->toJpg()
-                ->quality(60)
-                ->toBytes();
-
-            Storage::disk()->put($thumbnailPath, $thumbnail);
-
-            return $thumbnailPath;
-        } catch (\Throwable $e) {
-            // If image processing fails (missing GD/Imagick), skip thumbnail.
-            // The original image will still be available.
-            report($e);
-
-            return null;
+        foreach ($removed as $item) {
+            $this->ensureNoClaims($item);
+            $item->delete();
         }
     }
 
-    /**
-     * Create or update a warranty record linked to a confirmed receipt.
-     */
-    private function syncWarranty(Receipt $receipt): void
+    private function syncWarranty(Receipt $receipt, ReceiptItem $item): void
     {
-        if (! $receipt->purchase_date || ! $receipt->warranty_months) {
-            $receipt->warranty()->delete();
+        if ($item->warranty_months === 0) {
+            $this->ensureNoClaims($item);
+            $item->warranty()->delete();
 
             return;
         }
 
-        $startsAt = Carbon::parse($receipt->purchase_date);
-        $expiresAt = $startsAt->copy()->addMonthsNoOverflow($receipt->warranty_months);
-
-        $warranty = Warranty::firstOrNew(['receipt_id' => $receipt->id]);
+        $warranty = Warranty::firstOrNew(['receipt_item_id' => $item->id]);
         $warranty->fill([
+            'receipt_id' => $receipt->id,
             'user_id' => $receipt->user_id,
-            'starts_at' => $startsAt,
-            'expires_at' => $expiresAt,
-            'status' => Warranty::statusFor($expiresAt),
+            'starts_at' => $receipt->purchase_date,
+            'expires_at' => $receipt->purchase_date->addMonthsNoOverflow($item->warranty_months),
         ]);
 
         // A corrected expiry date needs its own set of reminders.
@@ -187,5 +187,37 @@ class ReceiptService
         }
 
         $warranty->save();
+    }
+
+    /**
+     * Deleting a warranty would silently delete its claim history.
+     */
+    private function ensureNoClaims(ReceiptItem $item): void
+    {
+        if ($item->warranty?->claims->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'items' => "\"{$item->name}\" has warranty claims. Delete those claims before removing its warranty.",
+            ]);
+        }
+    }
+
+    /**
+     * Returns null for PDFs and unreadable images; the views show a placeholder.
+     */
+    private function createThumbnail(UploadedFile $file, string $path): ?string
+    {
+        if ($file->extension() === 'pdf') {
+            return null;
+        }
+
+        try {
+            Storage::disk()->put($path, Image::fromUpload($file)->orient()->scale(width: 400)->toJpg()->quality(60)->toBytes());
+
+            return $path;
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 }

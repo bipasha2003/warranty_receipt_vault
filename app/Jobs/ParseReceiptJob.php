@@ -2,12 +2,16 @@
 
 namespace App\Jobs;
 
+use App\Enums\ReceiptStatus;
 use App\Models\Receipt;
-use App\Services\AiParsingService;
+use App\Services\Ai\AiParsingException;
+use App\Services\Ai\ReceiptDataNormalizer;
+use App\Services\Ai\ReceiptParser;
 use App\Services\ReceiptService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class ParseReceiptJob implements ShouldQueue
@@ -27,13 +31,31 @@ class ParseReceiptJob implements ShouldQueue
         public readonly Receipt $receipt,
     ) {}
 
-    public function handle(AiParsingService $aiService, ReceiptService $receiptService): void
+    public function handle(ReceiptParser $parser, ReceiptDataNormalizer $normalizer, ReceiptService $receiptService): void
     {
         if (! $this->receipt->isPendingParse()) {
             return;
         }
 
-        $parsed = $aiService->parseReceipt($this->receipt->image_path);
+        $path = $this->receipt->image_path;
+        $contents = Storage::disk()->get($path);
+
+        if ($contents === null) {
+            $this->fail(new AiParsingException("Receipt file is missing: {$path}", retryable: false));
+
+            return;
+        }
+
+        try {
+            $raw = $parser->parse($contents, Storage::disk()->mimeType($path) ?: 'image/jpeg');
+        } catch (AiParsingException $e) {
+            // A wrong key or rejected file won't fix itself, so don't retry it.
+            $e->retryable ? throw $e : $this->fail($e);
+
+            return;
+        }
+
+        $parsed = $normalizer->normalize($raw);
 
         // The AI call takes seconds. If the user confirmed meanwhile, keep their data.
         if (! $receiptService->applyParsedData($this->receipt, $parsed)) {
@@ -49,7 +71,7 @@ class ParseReceiptJob implements ShouldQueue
         Log::error('Receipt parsing failed.', ['receipt_id' => $this->receipt->id, 'error' => $e?->getMessage()]);
 
         Receipt::whereKey($this->receipt->id)
-            ->where('status', 'pending_parse')
-            ->update(['status' => 'failed']);
+            ->where('status', ReceiptStatus::PendingParse)
+            ->update(['status' => ReceiptStatus::Failed]);
     }
 }

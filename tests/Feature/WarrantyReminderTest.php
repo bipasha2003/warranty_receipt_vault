@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\Receipt;
+use App\Enums\WarrantyState;
 use App\Models\Warranty;
 use App\Notifications\WarrantyExpiringNotification;
 use Illuminate\Console\Scheduling\Schedule;
@@ -14,22 +14,6 @@ class WarrantyReminderTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        Notification::fake();
-    }
-
-    private function warrantyExpiringIn(int $days): Warranty
-    {
-        $receipt = Receipt::factory()->create();
-
-        return Warranty::create([
-            'receipt_id' => $receipt->id, 'user_id' => $receipt->user_id,
-            'starts_at' => today()->subYear(), 'expires_at' => today()->addDays($days),
-        ]);
-    }
-
     public function test_the_check_is_scheduled(): void
     {
         $commands = collect(app(Schedule::class)->events())->pluck('command')->implode(' ');
@@ -39,7 +23,8 @@ class WarrantyReminderTest extends TestCase
 
     public function test_a_warranty_expiring_tomorrow_gets_one_reminder_only(): void
     {
-        $this->warrantyExpiringIn(1);
+        Notification::fake();
+        Warranty::factory()->expiringIn(1)->create();
 
         $this->artisan('warranties:check-expiring')->assertSuccessful();
         $this->artisan('warranties:check-expiring')->assertSuccessful();
@@ -49,25 +34,41 @@ class WarrantyReminderTest extends TestCase
 
     public function test_reminders_go_out_at_30_7_and_1_days(): void
     {
-        $this->warrantyExpiringIn(31);
+        Notification::fake();
+        $warranty = Warranty::factory()->expiringIn(31)->create();
 
         for ($day = 0; $day <= 33; $day++) {
             $this->artisan('warranties:check-expiring');
             $this->travel(1)->days();
         }
 
-        Notification::assertSentTimes(WarrantyExpiringNotification::class, 3);
+        $sent = Notification::sent($warranty->user, WarrantyExpiringNotification::class);
+        $this->assertSame([30, 7, 1], $sent->pluck('daysRemaining')->all());
     }
 
     public function test_a_warranty_is_valid_through_its_last_day(): void
     {
-        $lastDay = $this->warrantyExpiringIn(0);
-        $over = $this->warrantyExpiringIn(-1);
+        $this->assertSame(WarrantyState::ExpiringSoon, Warranty::factory()->expiringIn(0)->create()->state);
+        $this->assertSame(WarrantyState::Expired, Warranty::factory()->expiringIn(-1)->create()->state);
+        $this->assertSame(WarrantyState::ExpiringSoon, Warranty::factory()->expiringIn(30)->create()->state);
+        $this->assertSame(WarrantyState::Active, Warranty::factory()->expiringIn(31)->create()->state);
+
+        // The database scopes must agree with the calculated state.
+        $this->assertSame([3, 1, 2], [Warranty::active()->count(), Warranty::expired()->count(), Warranty::expiringSoon()->count()]);
+    }
+
+    public function test_reminder_is_emailed_and_shown_in_the_app(): void
+    {
+        $this->withoutVite();
+        $warranty = Warranty::factory()->expiringIn(7)->create();
 
         $this->artisan('warranties:check-expiring');
 
-        $this->assertTrue($lastDay->fresh()->isActive());
-        $this->assertSame('expired', $over->fresh()->status);
-        Notification::assertSentTimes(WarrantyExpiringNotification::class, 1);
+        $mail = (new WarrantyExpiringNotification($warranty, 7))->toMail($warranty->user)->render();
+        $this->assertStringContainsString($warranty->item->name, (string) $mail);
+
+        $this->actingAs($warranty->user)->get('/notifications')->assertOk()->assertSee('expires in 7 days');
+        $this->post('/notifications/read')->assertRedirect();
+        $this->assertSame(0, $warranty->user->unreadNotifications()->count());
     }
 }
