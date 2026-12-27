@@ -46,6 +46,10 @@ RUN groupadd -g 1000 www && \
 
 WORKDIR /var/www
 
+# Same UID as the default host user, so the app can write to the mounted
+# storage folder and generated files are not owned by root.
+USER www
+
 EXPOSE 9000
 
 CMD ["php-fpm"]
